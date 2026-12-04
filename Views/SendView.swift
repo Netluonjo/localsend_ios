@@ -7,7 +7,9 @@ public struct SendView: View {
 
     @State private var isShowingFilePicker = false
     @State private var isShowingTextSheet = false
+    @State private var isShowingManualIPSheet = false
     @State private var inputText = ""
+    @State private var manualIPInput = ""
     @State private var selectedPhotoItem: PhotosPickerItem?
 
     public init(viewModel: MainViewModel) {
@@ -101,6 +103,19 @@ public struct SendView: View {
 
                         Spacer()
 
+                        Button(action: { isShowingManualIPSheet = true }) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "plus.circle")
+                                Text("Nhập IP")
+                            }
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(Color(hex: "0D9488"))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color(hex: "CCFBF1"))
+                            .cornerRadius(8)
+                        }
+
                         Button(action: { viewModel.startScan() }) {
                             Image(systemName: "arrow.clockwise")
                                 .font(.system(size: 16, weight: .bold))
@@ -114,13 +129,27 @@ public struct SendView: View {
                     // Discovered devices list
                     if viewModel.discoveredDevices.isEmpty {
                         VStack(spacing: 12) {
-                            ProgressView()
-                                .padding(.top, 20)
+                            if viewModel.isScanning {
+                                ProgressView()
+                                    .padding(.top, 20)
+                            }
 
                             Text(viewModel.isScanning ? "Đang quét mạng Wi-Fi tìm thiết bị..." : "Chưa tìm thấy thiết bị nào trong mạng Wi-Fi.")
                                 .font(.system(size: 14))
                                 .foregroundColor(Color(hex: "64748B"))
                                 .multilineTextAlignment(.center)
+
+                            if !viewModel.isScanning {
+                                Button("Quét lại") {
+                                    viewModel.startScan()
+                                }
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 8)
+                                .background(Color(hex: "0D9488"))
+                                .cornerRadius(10)
+                            }
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.top, 20)
@@ -138,10 +167,25 @@ public struct SendView: View {
             }
         }
         .background(Color(hex: "F8FAFC").ignoresSafeArea())
+        .onAppear {
+            if viewModel.discoveredDevices.isEmpty {
+                viewModel.startScan()
+            }
+        }
         .fileImporter(isPresented: $isShowingFilePicker, allowedContentTypes: [.item]) { result in
             switch result {
             case .success(let url):
-                viewModel.selectFile(url)
+                let accessing = url.startAccessingSecurityScopedResource()
+                defer {
+                    if accessing { url.stopAccessingSecurityScopedResource() }
+                }
+                let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(url.lastPathComponent)
+                try? FileManager.default.removeItem(at: tempURL)
+                if (try? FileManager.default.copyItem(at: url, to: tempURL)) != nil {
+                    viewModel.selectFile(tempURL)
+                } else {
+                    viewModel.selectFile(url)
+                }
             case .failure(let error):
                 print("Lỗi chọn tệp: \(error)")
             }
@@ -190,6 +234,41 @@ public struct SendView: View {
             }
             .padding()
             .presentationDetents([.height(250)])
+        }
+        .sheet(isPresented: $isShowingManualIPSheet) {
+            VStack(spacing: 16) {
+                Text("Nhập IP Thiết Bị Thủ Công")
+                    .font(.headline)
+                    .padding(.top)
+
+                TextField("Ví dụ: 192.168.1.15", text: $manualIPInput)
+                    .keyboardType(.decimalPad)
+                    .padding(12)
+                    .background(Color(hex: "F8FAFC"))
+                    .cornerRadius(12)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "E2E8F0"), lineWidth: 1))
+
+                HStack {
+                    Button("Hủy") {
+                        isShowingManualIPSheet = false
+                    }
+                    .foregroundColor(.gray)
+
+                    Spacer()
+
+                    Button("Kết nối") {
+                        let ip = manualIPInput
+                        manualIPInput = ""
+                        isShowingManualIPSheet = false
+                        viewModel.addManualDevice(ip: ip)
+                    }
+                    .font(.headline)
+                    .foregroundColor(Color(hex: "0D9488"))
+                }
+                .padding(.top, 8)
+            }
+            .padding()
+            .presentationDetents([.height(210)])
         }
     }
 

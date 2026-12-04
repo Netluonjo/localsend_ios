@@ -26,6 +26,7 @@ public final class MainViewModel: ObservableObject {
 
         setupHttpServer()
         setupUdpDiscovery()
+        startScan()
     }
 
     public func refreshNetwork() {
@@ -43,6 +44,9 @@ public final class MainViewModel: ObservableObject {
                 guard let self = self, let url = self.selectedFileURL else { return nil }
                 let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
                 return SharedFileMetadata(url: url, fileName: url.lastPathComponent, fileSize: size)
+            },
+            getSharedText: { [weak self] in
+                self?.selectedText
             },
             onDeviceRegistered: { [weak self] device in
                 self?.addOrUpdateDevice(device)
@@ -77,18 +81,46 @@ public final class MainViewModel: ObservableObject {
     }
 
     public func startScan() {
+        guard !isScanning else { return }
+        self.myIP = LocalSendProtocol.getLocalIPAddress()
         isScanning = true
-        discoveredDevices.removeAll()
 
         udpService?.sendAnnouncement(announce: true)
 
-        deviceScanner = DeviceScanner(myIP: myIP, myFingerprint: fingerprint) { [weak self] device in
+        let scanner = DeviceScanner(
+            myIP: myIP,
+            myAlias: myAlias,
+            myFingerprint: fingerprint
+        ) { [weak self] device in
             self?.addOrUpdateDevice(device)
         }
+        self.deviceScanner = scanner
 
         Task {
-            await deviceScanner?.scan()
+            await scanner.scan()
             self.isScanning = false
+        }
+    }
+
+    public func addManualDevice(ip: String) {
+        let trimmed = ip.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        Task {
+            let scanner = DeviceScanner(
+                myIP: myIP,
+                myAlias: myAlias,
+                myFingerprint: fingerprint
+            ) { [weak self] device in
+                self?.addOrUpdateDevice(device)
+            }
+
+            if let device = await scanner.probeSingleIP(trimmed) {
+                self.addOrUpdateDevice(device)
+                self.showAlert(message: "Đã kết nối với \(device.alias) (\(device.ip))")
+            } else {
+                self.showAlert(message: "Không tìm thấy LocalSend tại \(trimmed):\(LocalSendProtocol.port). Hãy kiểm tra lại IP và đảm bảo cả 2 máy đang dùng chung Wi-Fi.")
+            }
         }
     }
 

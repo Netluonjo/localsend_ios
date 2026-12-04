@@ -1,0 +1,45 @@
+name: Build Unsigned IPA for Sideloadly
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer || true
+
+      - name: Build unsigned Release app
+        run: |
+          xcodebuild \
+            -project LocalSendIOS.xcodeproj \
+            -scheme LocalSendIOS \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package IPA for Sideloadly
+        run: |
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/LocalSendIOS.app Payload/
+          zip -qry LocalSendIOS.ipa Payload
+          ls -lh LocalSendIOS.ipa
+
+      - name: Upload LocalSendIOS.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LocalSendIOS-ipa
+          path: LocalSendIOS.ipa

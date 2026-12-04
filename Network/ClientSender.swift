@@ -18,7 +18,7 @@ public final class ClientSender {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 15
         config.timeoutIntervalForResource = 300
-        self.session = URLSession(configuration: config)
+        self.session = URLSession(configuration: config, delegate: InsecureTrustDelegate.shared, delegateQueue: nil)
     }
 
     /// Gửi văn bản / tin nhắn trực tiếp tới thiết bị đối phương
@@ -113,8 +113,13 @@ public final class ClientSender {
             }
 
             // 2. Giai đoạn Upload (Tải tệp lên)
-            let uploadUrlString = "\(scheme)://\(device.ip):\(device.port)/api/localsend/v2/upload?sessionId=\(sessionId)&fileId=\(fileId)&token=\(token)"
-            guard let uploadUrl = URL(string: uploadUrlString) else {
+            var components = URLComponents(string: "\(scheme)://\(device.ip):\(device.port)/api/localsend/v2/upload")
+            components?.queryItems = [
+                URLQueryItem(name: "sessionId", value: sessionId),
+                URLQueryItem(name: "fileId", value: fileId),
+                URLQueryItem(name: "token", value: token)
+            ]
+            guard let uploadUrl = components?.url else {
                 return .error("URL tải lên không hợp lệ")
             }
 

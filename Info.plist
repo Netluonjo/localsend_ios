@@ -32,6 +32,15 @@
         <string>_localsend._udp</string>
     </array>
 
+    <!-- Allow HTTP & Local Network connections (required for LocalSend HTTP/Web Share) -->
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+
     <!-- Photo Library Permission -->
     <key>NSPhotoLibraryUsageDescription</key>
     <string>LocalSend cần quyền truy cập thư viện ảnh để bạn có thể chọn và gửi ảnh, video.</string>
