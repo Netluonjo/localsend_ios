@@ -1,36 +1,36 @@
 import SwiftUI
 
 public struct RadarPulseView: View {
-    @State private var isPulsing = false
+    private let cycleDuration: TimeInterval = 2.2
 
     public init() {}
 
     public var body: some View {
-        ZStack {
-            Circle()
-                .stroke(Color(hex: "0D9488").opacity(0.2), lineWidth: 2)
-                .frame(width: 180, height: 180)
-                .scaleEffect(isPulsing ? 1.4 : 0.8)
-                .opacity(isPulsing ? 0 : 0.8)
+        TimelineView(.animation) { context in
+            let elapsed = context.date.timeIntervalSinceReferenceDate
+            let phase1 = (elapsed / cycleDuration).truncatingRemainder(dividingBy: 1.0)
+            let phase2 = ((elapsed + cycleDuration * 0.5) / cycleDuration).truncatingRemainder(dividingBy: 1.0)
 
-            Circle()
-                .stroke(Color(hex: "0D9488").opacity(0.35), lineWidth: 2)
-                .frame(width: 140, height: 140)
-                .scaleEffect(isPulsing ? 1.25 : 0.9)
-                .opacity(isPulsing ? 0.1 : 0.9)
+            ZStack {
+                Circle()
+                    .stroke(Color(hex: "0D9488").opacity(0.45 * (1.0 - phase1)), lineWidth: 2)
+                    .frame(width: 100, height: 100)
+                    .scaleEffect(1.0 + 1.15 * phase1)
 
-            Circle()
-                .fill(Color(hex: "CCFBF1"))
-                .frame(width: 100, height: 100)
+                Circle()
+                    .stroke(Color(hex: "0D9488").opacity(0.45 * (1.0 - phase2)), lineWidth: 2)
+                    .frame(width: 100, height: 100)
+                    .scaleEffect(1.0 + 1.15 * phase2)
 
-            Image(systemName: "paperplane.fill")
-                .font(.system(size: 40))
-                .foregroundColor(Color(hex: "0D9488"))
-        }
-        .onAppear {
-            withAnimation(Animation.easeInOut(duration: 2.2).repeatForever(autoreverses: false)) {
-                isPulsing = true
+                Circle()
+                    .fill(Color(hex: "CCFBF1"))
+                    .frame(width: 100, height: 100)
+
+                Image(systemName: "paperplane.fill")
+                    .font(.system(size: 40))
+                    .foregroundColor(Color(hex: "0D9488"))
             }
+            .frame(width: 220, height: 220)
         }
     }
 }

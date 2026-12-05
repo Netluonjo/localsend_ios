@@ -12,13 +12,19 @@ public final class DeviceScanner {
         myIP: String,
         myAlias: String = "LocalSend (iPhone)",
         myFingerprint: String,
+        timeoutRequest: TimeInterval = 0.9,
+        timeoutResource: TimeInterval = 1.8,
         onDeviceFound: @escaping (Device) -> Void
     ) {
         self.myIP = myIP
         self.myAlias = myAlias
         self.myFingerprint = myFingerprint
         self.onDeviceFound = onDeviceFound
-        self.probeSession = LocalSendProtocol.makeInsecureSession(timeoutRequest: 1.5, timeoutResource: 2.5)
+        self.probeSession = LocalSendProtocol.makeInsecureSession(timeoutRequest: timeoutRequest, timeoutResource: timeoutResource)
+    }
+
+    deinit {
+        probeSession.finishTasksAndInvalidate()
     }
 
     public func scan() async {
@@ -38,6 +44,7 @@ public final class DeviceScanner {
         // Quét theo từng nhóm 32 IP để tránh quá tải socket trên iOS
         let batchSize = 32
         for startIndex in stride(from: 0, to: targetIPs.count, by: batchSize) {
+            if Task.isCancelled { break }
             let endIndex = min(startIndex + batchSize, targetIPs.count)
             let batch = Array(targetIPs[startIndex..<endIndex])
 
@@ -57,19 +64,27 @@ public final class DeviceScanner {
         }
     }
 
-    /// Kiểm tra một địa chỉ IP cụ thể (hỗ trợ cả HTTPS và HTTP của LocalSend)
+    /// Kiểm tra một địa chỉ IP cụ thể (chạy song song HTTPS và HTTP để giảm một nửa thời gian chờ)
     public func probeSingleIP(_ ip: String) async -> Device? {
         let trimmedIP = ip.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedIP.isEmpty else { return nil }
 
-        // Thử HTTPS trước (mặc định của LocalSend bản chuẩn), sau đó thử HTTP
-        if let device = await probeEndpoint(ip: trimmedIP, scheme: "https") {
-            return device
+        return await withTaskGroup(of: Device?.self) { group in
+            group.addTask { [weak self] in
+                await self?.probeEndpoint(ip: trimmedIP, scheme: "https")
+            }
+            group.addTask { [weak self] in
+                await self?.probeEndpoint(ip: trimmedIP, scheme: "http")
+            }
+
+            for await result in group {
+                if let device = result {
+                    group.cancelAll()
+                    return device
+                }
+            }
+            return nil
         }
-        if let device = await probeEndpoint(ip: trimmedIP, scheme: "http") {
-            return device
-        }
-        return nil
     }
 
     private func probeEndpoint(ip: String, scheme: String) async -> Device? {

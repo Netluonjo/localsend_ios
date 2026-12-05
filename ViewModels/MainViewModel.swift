@@ -1,6 +1,10 @@
 import Foundation
 import SwiftUI
 import Combine
+import Network
+#if canImport(UIKit)
+import UIKit
+#endif
 
 @MainActor
 public final class MainViewModel: ObservableObject {
@@ -11,6 +15,7 @@ public final class MainViewModel: ObservableObject {
     @Published public var selectedFileURL: URL?
     @Published public var selectedText: String?
     @Published public var isScanning: Bool = false
+    @Published public var isServerRunning: Bool = false
     @Published public var alertMessage: String?
     @Published public var showAlert: Bool = false
 
@@ -19,6 +24,10 @@ public final class MainViewModel: ObservableObject {
     private var httpServer: LocalHttpServer?
     private var clientSender: ClientSender?
     private var deviceScanner: DeviceScanner?
+    private var scanTask: Task<Void, Never>?
+    private var pathMonitor: NWPathMonitor?
+    private var announceTimer: Timer?
+    private var foregroundObserver: NSObjectProtocol?
 
     public init() {
         self.myIP = LocalSendProtocol.getLocalIPAddress()
@@ -26,13 +35,80 @@ public final class MainViewModel: ObservableObject {
 
         setupHttpServer()
         setupUdpDiscovery()
+        setupNetworkMonitor()
+        setupLifecycleObservers()
+        startPeriodicAnnouncement()
         startScan()
+    }
+
+    deinit {
+        pathMonitor?.cancel()
+        announceTimer?.invalidate()
+        if let observer = foregroundObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        scanTask?.cancel()
     }
 
     public func refreshNetwork() {
         self.myIP = LocalSendProtocol.getLocalIPAddress()
-        udpService?.sendAnnouncement(announce: true)
-        startScan()
+        httpServer?.restart()
+        udpService?.restart()
+        startScan(force: true)
+    }
+
+    private func setupNetworkMonitor() {
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                let newIP = LocalSendProtocol.getLocalIPAddress()
+                let ipChanged = (newIP != self.myIP)
+                self.myIP = newIP
+
+                if newIP != "127.0.0.1" && (ipChanged || !self.isServerRunning) {
+                    self.httpServer?.restart()
+                    self.udpService?.restart()
+                    self.startScan(force: true)
+                }
+            }
+        }
+        monitor.start(queue: DispatchQueue.global(qos: .utility))
+        self.pathMonitor = monitor
+    }
+
+    private func setupLifecycleObservers() {
+        #if canImport(UIKit)
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.myIP = LocalSendProtocol.getLocalIPAddress()
+                if !(self.httpServer?.isListening ?? false) {
+                    self.httpServer?.restart()
+                }
+                self.udpService?.restart()
+                if self.discoveredDevices.isEmpty && !self.isScanning {
+                    self.startScan()
+                }
+            }
+        }
+        #endif
+    }
+
+    private func startPeriodicAnnouncement() {
+        announceTimer?.invalidate()
+        announceTimer = Timer.scheduledTimer(withTimeInterval: 8.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                if self.myIP != "127.0.0.1" {
+                    self.udpService?.sendAnnouncement(announce: true)
+                }
+            }
+        }
     }
 
     private func setupHttpServer() {
@@ -64,6 +140,9 @@ public final class MainViewModel: ObservableObject {
                 )
                 self?.transferHistory.insert(item, at: 0)
                 self?.showAlert(message: "Nhận tin nhắn từ \(sender):\n\(text)")
+            },
+            onStateChanged: { [weak self] isReady in
+                self?.isServerRunning = isReady
             }
         )
         httpServer?.start()
@@ -80,8 +159,12 @@ public final class MainViewModel: ObservableObject {
         udpService?.start()
     }
 
-    public func startScan() {
-        guard !isScanning else { return }
+    public func startScan(force: Bool = false) {
+        if isScanning {
+            guard force else { return }
+            scanTask?.cancel()
+        }
+
         self.myIP = LocalSendProtocol.getLocalIPAddress()
         isScanning = true
 
@@ -96,8 +179,9 @@ public final class MainViewModel: ObservableObject {
         }
         self.deviceScanner = scanner
 
-        Task {
+        scanTask = Task { [weak self] in
             await scanner.scan()
+            guard let self = self, !Task.isCancelled else { return }
             self.isScanning = false
         }
     }
@@ -110,7 +194,9 @@ public final class MainViewModel: ObservableObject {
             let scanner = DeviceScanner(
                 myIP: myIP,
                 myAlias: myAlias,
-                myFingerprint: fingerprint
+                myFingerprint: fingerprint,
+                timeoutRequest: 2.0,
+                timeoutResource: 3.0
             ) { [weak self] device in
                 self?.addOrUpdateDevice(device)
             }

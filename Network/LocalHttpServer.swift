@@ -21,6 +21,7 @@ private struct UploadSessionInfo {
 
 public final class LocalHttpServer {
     private var listener: NWListener?
+    private let stateQueue = DispatchQueue(label: "org.localsend.ios.http.state")
     private var isRunning = false
     private let deviceAlias: String
     private let fingerprint: String
@@ -30,9 +31,14 @@ public final class LocalHttpServer {
     private let onDeviceRegistered: (Device) -> Void
     private let onFileReceived: (TransferItem, URL) -> Void
     private let onTextReceived: (String, String) -> Void
+    private let onStateChanged: ((Bool) -> Void)?
 
     private let sessionLock = NSLock()
     private var activeSessions: [String: UploadSessionInfo] = [:]
+
+    public var isListening: Bool {
+        stateQueue.sync { isRunning }
+    }
 
     public init(
         deviceAlias: String,
@@ -42,7 +48,8 @@ public final class LocalHttpServer {
         getSharedText: @escaping () -> String? = { nil },
         onDeviceRegistered: @escaping (Device) -> Void,
         onFileReceived: @escaping (TransferItem, URL) -> Void,
-        onTextReceived: @escaping (String, String) -> Void
+        onTextReceived: @escaping (String, String) -> Void,
+        onStateChanged: ((Bool) -> Void)? = nil
     ) {
         self.deviceAlias = deviceAlias
         self.fingerprint = fingerprint
@@ -52,49 +59,107 @@ public final class LocalHttpServer {
         self.onDeviceRegistered = onDeviceRegistered
         self.onFileReceived = onFileReceived
         self.onTextReceived = onTextReceived
+        self.onStateChanged = onStateChanged
     }
 
     public func start() {
-        guard !isRunning else { return }
-        isRunning = true
-
-        do {
-            let tcpParams = NWParameters.tcp
-            tcpParams.allowLocalEndpointReuse = true
-            let endpoint = NWEndpoint.Port(rawValue: port)!
-            listener = try NWListener(using: tcpParams, on: endpoint)
-
-            listener?.newConnectionHandler = { [weak self] connection in
-                self?.handleHttpConnection(connection)
-            }
-
-            listener?.stateUpdateHandler = { [weak self] state in
-                guard let self = self else { return }
-                switch state {
-                case .ready:
-                    print("[LocalHttpServer] HTTP Server lắng nghe trên cổng \(self.port)")
-                case .failed(let error):
-                    print("[LocalHttpServer] Lỗi server: \(error)")
-                    self.isRunning = false
-                default:
-                    break
-                }
-            }
-
-            listener?.start(queue: .global(qos: .userInitiated))
-        } catch {
-            isRunning = false
-            print("[LocalHttpServer] Không thể khởi động server: \(error)")
+        stateQueue.async { [weak self] in
+            self?.startInternal()
         }
     }
 
     public func stop() {
+        stateQueue.async { [weak self] in
+            self?.stopInternal()
+        }
+    }
+
+    public func restart() {
+        stateQueue.async { [weak self] in
+            self?.stopInternal()
+            self?.startInternal()
+        }
+    }
+
+    private func startInternal() {
+        guard !isRunning else { return }
+
+        do {
+            let tcpParams = NWParameters.tcp
+            tcpParams.allowLocalEndpointReuse = true
+            guard let endpoint = NWEndpoint.Port(rawValue: port) else {
+                notifyState(false)
+                return
+            }
+            let newListener = try NWListener(using: tcpParams, on: endpoint)
+            self.listener = newListener
+            self.isRunning = true
+
+            newListener.newConnectionHandler = { [weak self] connection in
+                self?.handleHttpConnection(connection)
+            }
+
+            newListener.stateUpdateHandler = { [weak self] state in
+                guard let self = self else { return }
+                self.stateQueue.async {
+                    guard self.listener === newListener else { return }
+                    switch state {
+                    case .ready:
+                        print("[LocalHttpServer] HTTP Server lắng nghe trên cổng \(self.port)")
+                        self.isRunning = true
+                        self.notifyState(true)
+                    case .waiting(let error):
+                        print("[LocalHttpServer] Đang chờ mạng/quyền Local Network: \(error)")
+                        self.notifyState(false)
+                    case .failed(let error):
+                        print("[LocalHttpServer] Lỗi server: \(error)")
+                        self.isRunning = false
+                        newListener.cancel()
+                        self.listener = nil
+                        self.notifyState(false)
+                        self.stateQueue.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                            self?.startInternal()
+                        }
+                    case .cancelled:
+                        self.isRunning = false
+                        self.listener = nil
+                        self.notifyState(false)
+                    default:
+                        break
+                    }
+                }
+            }
+
+            newListener.start(queue: .global(qos: .userInitiated))
+        } catch {
+            isRunning = false
+            notifyState(false)
+            print("[LocalHttpServer] Không thể khởi động server: \(error)")
+        }
+    }
+
+    private func stopInternal() {
         isRunning = false
         listener?.cancel()
         listener = nil
+        notifyState(false)
+    }
+
+    private func notifyState(_ ready: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            self?.onStateChanged?(ready)
+        }
     }
 
     private func handleHttpConnection(_ connection: NWConnection) {
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .failed, .cancelled:
+                connection.stateUpdateHandler = nil
+            default:
+                break
+            }
+        }
         connection.start(queue: .global(qos: .utility))
         readCompleteRequest(connection: connection, accumulatedData: Data(), sentContinue: false)
     }

@@ -6,9 +6,9 @@ public struct LocalSendProtocol {
     public static let multicastAddress = "224.0.0.167"
     public static let protocolVersion = "2.0"
 
-    public static var certificateFingerprint: String {
+    public static let certificateFingerprint: String = {
         return UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-    }
+    }()
 
     /// Lấy địa chỉ IP Wi-Fi nội bộ của thiết bị iOS (ưu tiên giao diện en0)
     public static func getLocalIPAddress() -> String {
@@ -57,7 +57,7 @@ public struct LocalSendProtocol {
         return fallbackAddress ?? "127.0.0.1"
     }
 
-    /// Trích xuất IPv4 sạch từ NWEndpoint (loại bỏ port và %interface nếu có)
+    /// Trích xuất IPv4 sạch từ NWEndpoint (loại bỏ port, %interface và ::ffff: nếu có)
     public static func extractIP(from endpoint: NWEndpoint?) -> String? {
         guard let endpoint = endpoint else { return nil }
         if case let .hostPort(host, _) = endpoint {
@@ -67,7 +67,11 @@ public struct LocalSendProtocol {
                 return raw.components(separatedBy: "%").first ?? raw
             case .ipv6(let addr):
                 let raw = addr.debugDescription
-                return raw.components(separatedBy: "%").first ?? raw
+                let clean = raw.components(separatedBy: "%").first ?? raw
+                if clean.hasPrefix("::ffff:") {
+                    return String(clean.dropFirst("::ffff:".count))
+                }
+                return clean
             case .name(let name, _):
                 return name
             @unknown default:

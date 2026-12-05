@@ -37,6 +37,13 @@ public final class UdpDiscoveryService {
         }
     }
 
+    public func restart() {
+        queue.async { [weak self] in
+            self?.stopSocket()
+            self?.startSocket()
+        }
+    }
+
     private func startSocket() {
         guard !isRunning else { return }
 
@@ -142,7 +149,16 @@ public final class UdpDiscoveryService {
             }
 
             if bytesRead <= 0 {
-                break
+                let err = errno
+                if bytesRead < 0 && (err == EAGAIN || err == EWOULDBLOCK) {
+                    break
+                }
+                print("[UdpDiscovery] Socket UDP bị đóng/lỗi (\(err)), sẽ khởi động lại...")
+                stopSocket()
+                queue.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                    self?.startSocket()
+                }
+                return
             }
 
             var ipBuffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
@@ -159,7 +175,7 @@ public final class UdpDiscoveryService {
 
     private func processPacket(json: [String: Any], senderIP: String) {
         let senderFingerprint = json["fingerprint"] as? String ?? ""
-        if senderFingerprint == self.fingerprint || senderIP == "127.0.0.1" {
+        if senderFingerprint == self.fingerprint || senderIP == "127.0.0.1" || senderIP == LocalSendProtocol.getLocalIPAddress() {
             return
         }
 

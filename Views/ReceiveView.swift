@@ -12,6 +12,27 @@ public struct ReceiveView: View {
         "http://\(viewModel.myIP):\(LocalSendProtocol.port)"
     }
 
+    private var statusText: String {
+        if viewModel.myIP == "127.0.0.1" {
+            return "Chưa có Wi-Fi"
+        }
+        return viewModel.isServerRunning ? "Sẵn sàng" : "Đang kết nối..."
+    }
+
+    private var statusTextColor: Color {
+        if viewModel.myIP == "127.0.0.1" {
+            return Color(hex: "B91C1C")
+        }
+        return viewModel.isServerRunning ? Color(hex: "115E59") : Color(hex: "B45309")
+    }
+
+    private var statusBgColor: Color {
+        if viewModel.myIP == "127.0.0.1" {
+            return Color(hex: "FEE2E2")
+        }
+        return viewModel.isServerRunning ? Color(hex: "CCFBF1") : Color(hex: "FEF3C7")
+    }
+
     public var body: some View {
         ScrollView {
             VStack(spacing: 24) {
@@ -33,13 +54,24 @@ public struct ReceiveView: View {
 
                     Spacer()
 
-                    Text("Sẵn sàng")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(Color(hex: "115E59"))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color(hex: "CCFBF1"))
-                        .cornerRadius(12)
+                    HStack(spacing: 8) {
+                        Text(statusText)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(statusTextColor)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(statusBgColor)
+                            .cornerRadius(12)
+
+                        Button(action: { viewModel.refreshNetwork() }) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(Color(hex: "0D9488"))
+                                .padding(6)
+                                .background(Color(hex: "F1F5F9"))
+                                .clipShape(Circle())
+                        }
+                    }
                 }
                 .padding()
                 .background(Color.white)

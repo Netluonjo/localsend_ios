@@ -116,12 +116,16 @@ public struct SendView: View {
                             .cornerRadius(8)
                         }
 
-                        Button(action: { viewModel.startScan() }) {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundColor(Color(hex: "0D9488"))
-                                .rotationEffect(Angle(degrees: viewModel.isScanning ? 360 : 0))
-                                .animation(viewModel.isScanning ? Animation.linear(duration: 1).repeatForever(autoreverses: false) : .default, value: viewModel.isScanning)
+                        Button(action: { viewModel.startScan(force: true) }) {
+                            TimelineView(.animation(minimumInterval: nil, paused: !viewModel.isScanning)) { context in
+                                let angle = viewModel.isScanning
+                                    ? (context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.0) * 360.0)
+                                    : 0.0
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundColor(Color(hex: "0D9488"))
+                                    .rotationEffect(Angle(degrees: angle))
+                            }
                         }
                     }
                     .padding(.top, 10)
@@ -191,12 +195,14 @@ public struct SendView: View {
             }
         }
         .onChange(of: selectedPhotoItem) { newItem in
+            guard let newItem = newItem else { return }
             Task {
-                if let data = try? await newItem?.loadTransferable(type: Data.self) {
+                if let data = try? await newItem.loadTransferable(type: Data.self) {
                     let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("photo_\(Int(Date().timeIntervalSince1970)).jpg")
                     try? data.write(to: tempURL)
                     viewModel.selectFile(tempURL)
                 }
+                selectedPhotoItem = nil
             }
         }
         .sheet(isPresented: $isShowingTextSheet) {
